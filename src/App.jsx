@@ -37,7 +37,7 @@ const App = () => {
       // Fetching active events with the tag 'Sports'
       // We use limit=50 to keep it fast. 
       // Use backend proxy to avoid CORS issues and centralize requests
-      const response = await axios.get('http://localhost:3001/api/polymarket/events', {
+      const response = await axios.get('https://flask-hello-world-nine-pi-50.vercel.app/api/polymarket/events', {
         params: {
           limit: 50,
           active: true,
