@@ -162,10 +162,10 @@ export async function getFairPriceForEvent(eventRow) {
       });
       if (!match2) return null;
       // use match2
-      return _extractImpliedProbability(match2, teamA);
+      return _extractNoVigProbability(match2, teamA);
     }
 
-    return _extractImpliedProbability(match, teamA);
+    return _extractNoVigProbability(match, teamA);
   } catch (err) {
     console.error('Error in oddsService.getFairPriceForEvent', err?.message || err);
     return null;
@@ -193,4 +193,71 @@ function _extractImpliedProbability(providerEvent, targetTeam) {
   return impliedProb;
 }
 
+/**
+ * Calculates the No-Vig Probability for a target team in a head-to-head market.
+ * This removes the bookmaker's commission (vigorish) to find the true market probability.
+ * * @param {Object} providerEvent - The event object from the sports odds API.
+ * @param {string} targetTeam - The name of the team to find the probability for.
+ * @returns {number|null} The No-Vig Probability (decimal, 0 to 1), or null on failure.
+ */
+function _extractNoVigProbability(providerEvent, targetTeam) {
+    // 1. Find the Moneyline Market (DraftKings preferred)
+    const bookmakers = providerEvent.bookmakers || [];
+    if (bookmakers.length === 0) return null;
+    
+    // Prioritize DraftKings, otherwise use the first available bookmaker
+    const preferred = bookmakers.find(b => b.key && b.key.toLowerCase().includes('draftkings')) || bookmakers[0];
+    const markets = preferred?.markets || [];
+    if (markets.length === 0) return null;
+
+    // We MUST use the head-to-head (moneyline) market for normalization
+    const moneyline = markets.find(m => m.key === 'h2h' || m.key === 'moneyline' || m.market_key === 'moneyline') || markets[0];
+    const allOutcomes = moneyline?.outcomes || [];
+    if (allOutcomes.length < 2) return null; // Need at least two outcomes to calculate vig
+
+    // 2. Calculate Total Implied Probability (The Overround)
+    const impliedProbabilities = [];
+    let overroundSum = 0;
+    
+    // Iterate over ALL outcomes in the market
+    for (const outcome of allOutcomes) {
+        const decimalOdds = Number(outcome.price);
+        if (!decimalOdds || decimalOdds <= 1) { // 1 is the theoretical max price for 100% chance
+            // If any outcome has bad data, we cannot calculate the normalization
+            return null;
+        }
+
+        const impliedProb = 1 / decimalOdds;
+        
+        // Store the probability AND add it to the sum
+        impliedProbabilities.push({
+            name: outcome.name,
+            prob: impliedProb,
+        });
+        overroundSum += impliedProb;
+    }
+    
+    // Check for bad sum (should be > 1.0 for a sportsbook)
+    if (overroundSum <= 1.0 || overroundSum > 1.5) { 
+        console.warn('Invalid Overround sum:', overroundSum);
+        return null;
+    }
+
+    // 3. Find Target Team's No-Vig Probability
+    const normTarget = normalizeTeamName(targetTeam);
+    const foundTarget = impliedProbabilities.find(o => normalizeTeamName(o.name).includes(normTarget));
+    
+    if (!foundTarget) {
+        // Fallback to the first outcome if team name matching fails (original logic)
+        console.warn('Target team not found. Using first outcome for normalization.');
+        const firstOutcome = impliedProbabilities[0];
+        // Normalize the first outcome's implied probability
+        return firstOutcome.prob / overroundSum;
+    }
+
+    // Normalize the target team's implied probability by dividing by the total sum
+    const noVigProb = foundTarget.prob / overroundSum;
+    
+    return noVigProb;
+}
 export default { getFairPriceForEvent };
