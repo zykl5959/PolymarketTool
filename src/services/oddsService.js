@@ -43,7 +43,7 @@ async function fetchOddsFromProvider(apiKey) {
   
   try {
     // Call backend proxy at localhost:3001 (API key stays server-side)
-    const res = await axios.get('http://localhost:3002/api/odds/basketball_nba');
+    const res = await axios.get('https://flask-hello-world-nine-pi-50.vercel.app/api/odds/basketball_nba');
     // Store in cache
     oddsCache[cacheKey] = res.data;
     console.debug(`Cached odds for ${cacheKey}`);
