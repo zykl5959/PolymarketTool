@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 
 # Enable CORS for frontend (port 5173)
-CORS(app, origins=['http://localhost:5173'], supports_credentials=True)
+CORS(app, origins=['http://localhost:5173','https://polymarket-tool.vercel.app'], supports_credentials=True)
 
 # Environment variables
 ODDS_API_KEY = os.getenv('VITE_ODDS_API_KEY')
