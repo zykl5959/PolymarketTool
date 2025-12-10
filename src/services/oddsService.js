@@ -120,56 +120,57 @@ function getMockNBAOdds() {
 }
 
 export async function getFairPriceForEvent(eventRow) {
-  // eventRow: { key, id, market, slug, category, sub, polyPrice, liquidity }
-  const apiKey = import.meta.env.VITE_ODDS_API_KEY;
-  if (!apiKey) {
-    console.warn('VITE_ODDS_API_KEY not set; skipping odds fetch');
-    return null;
-  }
-
-  const teams = parseTeams(eventRow.market);
-  // Only attempt fair price lookup for head-to-head markets that include two teams.
-  // If a market isn't in the "Team A vs Team B" form (or `at`/`@`), skip it.
-  if (!teams || teams.length < 2) {
-    console.debug('Skipping non-H2H market:', eventRow.market);
-    return null;
-  }
-  const [teamA, teamB] = teams;
-
-  try {
-    const allEvents = await fetchOddsFromProvider(apiKey);
-    if (!Array.isArray(allEvents) || allEvents.length === 0) {
-      return null;
+    // eventRow: { key, id, market, slug, category, sub, polyPrice, liquidity }
+    const apiKey = import.meta.env.VITE_ODDS_API_KEY;
+    if (!apiKey) {
+        console.warn('VITE_ODDS_API_KEY not set; skipping odds fetch');
+        // Now returns an empty array on failure instead of null
+        return []; 
     }
 
-    const normA = normalizeTeamName(teamA);
-    const normB = normalizeTeamName(teamB);
-
-    // Find event where both teams are present
-    const match = allEvents.find(ev => {
-      const home_team = normalizeTeamName(ev.home_team);
-      const away_team = normalizeTeamName(ev.away_team);
-        console.log("Home Team:", home_team, "Away Team:", away_team);
-      if (home_team.includes(normA) && away_team.includes(normB)) return true;
-      else if (home_team.includes(normB) && away_team.includes(normA)) return true;
-    });
-
-    if (!match) {
-      // fallback: find when either team appears (best-effort)
-      const match2 = allEvents.find(ev => {
-        const names = (ev.teams || []).map(normalizeTeamName);
-        return names.includes(normA) || names.includes(normB);
-      });
-      if (!match2) return null;
-      // use match2
-      return _extractNoVigProbability(match2, teamA);
+    const teams = parseTeams(eventRow.market);
+    if (!teams || teams.length < 2) {
+        console.debug('Skipping non-H2H market:', eventRow.market);
+        return [];
     }
+    const [teamA, teamB] = teams;
 
-    return _extractNoVigProbability(match, teamA);
-  } catch (err) {
-    console.error('Error in oddsService.getFairPriceForEvent', err?.message || err);
-    return null;
-  }
+    try {
+        const allEvents = await fetchOddsFromProvider(apiKey);
+        if (!Array.isArray(allEvents) || allEvents.length === 0) {
+            return [];
+        }
+
+        const normA = normalizeTeamName(teamA);
+        const normB = normalizeTeamName(teamB);
+
+        const match = allEvents.find(ev => {
+            const home_team = normalizeTeamName(ev.home_team);
+            const away_team = normalizeTeamName(ev.away_team);
+            if (home_team.includes(normA) && away_team.includes(normB)) return true;
+            else if (home_team.includes(normB) && away_team.includes(normA)) return true;
+        });
+
+        const bookmakers = match?.bookmakers || [];
+        
+        // If no direct match, try the fallback match and get its bookmakers
+        if (!match) {
+            const match2 = allEvents.find(ev => {
+                const names = (ev.teams || []).map(normalizeTeamName);
+                return names.includes(normA) || names.includes(normB);
+            });
+            if (match2) {
+                bookmakers.push(...match2.bookmakers || []);
+            }
+        }
+        
+        // We now return the array of individual bookmaker probabilities
+        return _getAllNoVigProbabilities(bookmakers, teamA);
+
+    } catch (err) {
+        console.error('Error in oddsService.getFairPriceForEvent', err?.message || err);
+        return [];
+    }
 }
 
 function _extractImpliedProbability(providerEvent, targetTeam) {
@@ -194,41 +195,35 @@ function _extractImpliedProbability(providerEvent, targetTeam) {
 }
 
 /**
- * Calculates the No-Vig Probability for a target team in a head-to-head market.
- * This removes the bookmaker's commission (vigorish) to find the true market probability.
- * * @param {Object} providerEvent - The event object from the sports odds API.
+ * Finds the no-vig probability for a target team from a single set of markets (i.e., one bookmaker).
+ * @param {Array} bookmakerMarkets - The markets array from a single bookmaker.
  * @param {string} targetTeam - The name of the team to find the probability for.
  * @returns {number|null} The No-Vig Probability (decimal, 0 to 1), or null on failure.
  */
-function _extractNoVigProbability(providerEvent, targetTeam) {
-    // 1. Find the Moneyline Market (DraftKings preferred)
-    const bookmakers = providerEvent.bookmakers || [];
-    if (bookmakers.length === 0) return null;
-    
-    // Prioritize DraftKings, otherwise use the first available bookmaker
-    const preferred = bookmakers.find(b => b.key && b.key.toLowerCase().includes('draftkings')) || bookmakers[0];
-    const markets = preferred?.markets || [];
-    if (markets.length === 0) return null;
+function _extractNoVigProbability(bookmakerMarkets, targetTeam) {
+    // 1. Find the Moneyline Market
+    if (!Array.isArray(bookmakerMarkets) || bookmakerMarkets.length === 0) return null;
 
     // We MUST use the head-to-head (moneyline) market for normalization
-    const moneyline = markets.find(m => m.key === 'h2h' || m.key === 'moneyline' || m.market_key === 'moneyline') || markets[0];
+    const moneyline = bookmakerMarkets.find(m => m.key === 'h2h' || m.key === 'moneyline' || m.market_key === 'moneyline') || bookmakerMarkets[0];
     const allOutcomes = moneyline?.outcomes || [];
     if (allOutcomes.length < 2) return null; // Need at least two outcomes to calculate vig
 
     // 2. Calculate Total Implied Probability (The Overround)
     const impliedProbabilities = [];
     let overroundSum = 0;
-    
+
     // Iterate over ALL outcomes in the market
     for (const outcome of allOutcomes) {
         const decimalOdds = Number(outcome.price);
-        if (!decimalOdds || decimalOdds <= 1) { // 1 is the theoretical max price for 100% chance
-            // If any outcome has bad data, we cannot calculate the normalization
+        // We use a small tolerance above 1.0 (e.g., 1.01) as a sanity check for a valid price
+        if (!decimalOdds || decimalOdds < 1.01) {
+            // If any outcome has bad data, we cannot calculate the normalization for THIS bookmaker
             return null;
         }
 
         const impliedProb = 1 / decimalOdds;
-        
+
         // Store the probability AND add it to the sum
         impliedProbabilities.push({
             name: outcome.name,
@@ -236,28 +231,85 @@ function _extractNoVigProbability(providerEvent, targetTeam) {
         });
         overroundSum += impliedProb;
     }
-    
-    // Check for bad sum (should be > 1.0 for a sportsbook)
-    if (overroundSum <= 1.0 || overroundSum > 1.5) { 
-        console.warn('Invalid Overround sum:', overroundSum);
+
+    // Check for bad sum (should be > 1.0 for a sportsbook, but not excessively high)
+    if (overroundSum <= 1.0 || overroundSum > 1.5) {
+        // console.warn('Invalid Overround sum for a bookmaker:', overroundSum); // Removed for production code
         return null;
     }
 
     // 3. Find Target Team's No-Vig Probability
     const normTarget = normalizeTeamName(targetTeam);
     const foundTarget = impliedProbabilities.find(o => normalizeTeamName(o.name).includes(normTarget));
-    
+
     if (!foundTarget) {
-        // Fallback to the first outcome if team name matching fails (original logic)
-        console.warn('Target team not found. Using first outcome for normalization.');
-        const firstOutcome = impliedProbabilities[0];
-        // Normalize the first outcome's implied probability
-        return firstOutcome.prob / overroundSum;
+        // If team name matching fails, this bookmaker's data is not useful for this target team
+        return null;
     }
 
     // Normalize the target team's implied probability by dividing by the total sum
     const noVigProb = foundTarget.prob / overroundSum;
-    
+
     return noVigProb;
 }
+
+
+
+function _calculateAverageNoVigProbability(bookmakers, targetTeam) {
+    if (!Array.isArray(bookmakers) || bookmakers.length === 0) return null;
+
+    let totalNoVigProb = 0;
+    let validCount = 0;
+
+    for (const bookmaker of bookmakers) {
+        const markets = bookmaker.markets || [];
+        const noVigProb = _extractNoVigProbability(markets, targetTeam);
+
+        if (noVigProb !== null) {
+            totalNoVigProb += noVigProb;
+            validCount++;
+        } else {
+             // console.debug(`Skipping bookmaker ${bookmaker.key || 'unknown'} due to bad data or no match.`);
+        }
+    }
+
+    if (validCount === 0) {
+        console.warn('Could not find valid No-Vig Probability from any bookmaker.');
+        return null;
+    }
+
+    // The average fair price
+    return totalNoVigProb / validCount;
+}
+
+/**
+ * Calculates the No-Vig Probability for a target team for every available bookmaker.
+ * This function replaces _calculateAverageNoVigProbability.
+ * * @param {Array} bookmakers - The bookmakers array from the event object.
+ * @param {string} targetTeam - The name of the team to find the probability for.
+ * @returns {Array<Object>} An array of objects: [{ key: 'bookmaker_key', title: 'Bookmaker Title', fairPrice: 0.52 }, ...].
+ */
+function _getAllNoVigProbabilities(bookmakers, targetTeam) {
+    if (!Array.isArray(bookmakers) || bookmakers.length === 0) return [];
+
+    const results = [];
+
+    for (const bookmaker of bookmakers) {
+        const markets = bookmaker.markets || [];
+        const noVigProb = _extractNoVigProbability(markets, targetTeam);
+        
+        if (noVigProb !== null) {
+            results.push({
+                key: bookmaker.key,
+                // Use title if available, otherwise fall back to key
+                title: bookmaker.title || bookmaker.key, 
+                fairPrice: noVigProb,
+            });
+        }
+    }
+
+    return results;
+}
+
 export default { getFairPriceForEvent };
+
