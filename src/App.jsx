@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Layout, Card, Form, Radio, Checkbox, Button, Table, Tag, message } from 'antd';
 import { ReloadOutlined, ExportOutlined, CalculatorOutlined, SettingOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
 import axios from 'axios';
 import { getFairPriceForEvent } from './services/oddsService';
 
@@ -11,7 +10,7 @@ const { Header, Content } = Layout;
 // In the new structure, fairPrice is processed into individual columns before setting dataSource.
 const MOCK_DATA = [
     // This is how the data will look AFTER processing fairPrice arrays:
-    { key: '1', market: 'Hurricanes vs. Sabres', category: 'sports', sub: 'NHL', polyPrice: 0.635, liquidity: 50000, id: 'evt_1' },
+    //{ key: '1', market: 'Hurricanes vs. Sabres', category: 'sports', sub: 'NHL', polyPrice: 0.635, liquidity: 50000, id: 'evt_1' },
     // ... (rest of the mock data would be similar)
 ];
 
@@ -53,7 +52,7 @@ const App = () => {
                     const market = event.markets.find(m => m.sportsMarketType === 'moneyline') || event.markets[0];
                     if (!market) return null;
 
-                    if (!event.title || !/\s+vs\.?\s+|\s+at\s+|\s+@\s+|\s+or\s+/i.test(event.title)) {
+                    if (!event.title || !/\s+vs\.?\s+/i.test(event.title)) {
                         return null;
                     }
 
@@ -238,42 +237,34 @@ const App = () => {
     ], [fixedColumns, dynamicColumns]);
 
     return (
-        <Layout style={{ minHeight: '100vh', background: '#f0f2f5' }}>
-            <Header style={{ background: '#fff', padding: '0 24px', borderBottom: '1px solid #e8e8e8', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ fontSize: '20px', fontWeight: 'bold' }}>Polymarket Local Analysis Tool</div>
-                <div style={{ display: 'flex', gap: '15px' }}>
+        <Layout style={styles.layout}>
+            <Header style={styles.header}>
+                <div style={styles.title}>Polymarket Local Analysis Tool</div>
+                <div style={styles.headerTags}>
                     <Tag icon={<SettingOutlined />} color="default">Odds API Quota: 19345</Tag>
                     <Tag color="green">System Active</Tag>
                 </div>
             </Header>
 
-            <Content style={{ padding: '24px' }}>
+            <Content style={styles.contentWrapper}>
                 {/* STATUS BAR */}
-                <Card style={{ marginBottom: 16, borderRadius: 8 }} bodyStyle={{ padding: '12px 24px' }}>
-                    <span style={{ color: '#faad14', marginRight: 8 }}>●</span> 
+                <Card style={styles.statusBarCard} bodyStyle={{ padding: '12px 24px' }}>
+                    <span style={styles.statusDot}>●</span> 
                     Calculated fair odds for {dataSource.filter(r => r.bookmakerPrices).length} markets, {dataSource.length - dataSource.filter(r => r.bookmakerPrices).length} pending.
                 </Card>
 
                 {/* FILTERS SECTION - omitted for brevity, assume original logic is here */}
-                <Card style={{ marginBottom: 16, borderRadius: 8 }}>
+                <Card style={styles.statusBarCard} bodyStyle={{ padding: '16px 24px' }}>
                     {/* ... (Original Form/Filters/Action Buttons) ... */}
-                    <div style={{ marginTop: 16, padding: '16px 0', borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between' }}>
-                        <div>
-                            <Checkbox checked={true}>Select All ({dataSource.length})</Checkbox>
-                        </div>
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            <Button>Calculate Early Price</Button>
-                            <Button type="primary" icon={<CalculatorOutlined />} onClick={calculateEV} loading={loading}>
-                                Calculate Fair Odds (Selected: {selectedRowKeys.length})
-                            </Button>
-                            <Button icon={<ReloadOutlined />} onClick={fetchPolymarketData} loading={loading}>Refresh</Button>
-                            <Button icon={<ExportOutlined />}>CSV</Button>
+                    <div style={styles.toolbar}>
+                        <div style={styles.buttonGroup}>
+                            <Button icon={<ReloadOutlined />} onClick={fetchPolymarketData} loading={loading}>Get Polymarket NBA Events</Button>
                         </div>
                     </div>
                 </Card>
 
                 {/* DATA TABLE */}
-                <Card bodyStyle={{ padding: 0 }} style={{ borderRadius: 8, overflow: 'hidden' }}>
+                <Card bodyStyle={{ padding: 0 }} style={styles.tableCard}>
                     <Table 
                         columns={columns} 
                         dataSource={dataSource} 
@@ -289,4 +280,53 @@ const App = () => {
     );
 };
 
+// Define styles outside the component or at the bottom of the file
+const styles = {
+    layout: {
+        minHeight: '100vh',
+        background: '#f0f2f5'
+    },
+    header: {
+        background: '#fff',
+        padding: '0 24px',
+        borderBottom: '1px solid #e8e8e8',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between'
+    },
+    title: {
+        fontSize: '20px',
+        fontWeight: 'bold'
+    },
+    headerTags: {
+        display: 'flex',
+        gap: '15px'
+    },
+    contentWrapper: {
+        padding: '24px'
+    },
+    statusBarCard: {
+        marginBottom: 16,
+        borderRadius: 8
+    },
+    statusDot: {
+        color: '#faad14',
+        marginRight: 8
+    },
+    toolbar: {
+        marginTop: 16,
+        padding: '16px 0',
+        borderTop: '1px solid #f0f0f0',
+        display: 'flex',
+        justifyContent: 'space-between'
+    },
+    buttonGroup: {
+        display: 'flex',
+        gap: 10
+    },
+    tableCard: {
+        borderRadius: 8,
+        overflow: 'hidden'
+    }
+};
 export default App;
